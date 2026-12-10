@@ -117,15 +117,15 @@ function parseReceipt(text){
   if(total&&!supply&&!vat&&totals.length){/* leave blank: not printed */}
   // date
   let date='';const T=fixNum(text);
-  let m=T.match(/(20\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/);
-  if(m)date=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+  let m=T.match(/(2\d{3})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/);
+  if(m){let yr=+m[1];if(yr<2015||yr>2040)yr=2000+yr%100;date=`${yr}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;}
   else if((m=T.match(/(?<!\d)(\d{2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})(?!\d)/))&&+m[2]>=1&&+m[2]<=12&&+m[3]>=1&&+m[3]<=31)date=`20${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
   if(date){const [y,mo,d]=date.split('-').map(Number);if(mo<1||mo>12||d<1||d>31)date='';}
   // business number
   m=T.replace(/\s/g,'').match(/(\d{3})-?(\d{2})-?(\d{5})/);const biz=m?`${m[1]}-${m[2]}-${m[3]}`:'';
   // merchant
   let merchant='';
-  for(let i=0;i<key.length;i++){const mm=key[i].match(/(가맹점명|상호명|상호|매장명|점포명|가맹점)[:：]?(.{2,30})/);if(mm&&!/번호/.test(mm[2])){merchant=mm[2].replace(/^[:：]/,'');break;}}
+  for(let i=0;i<key.length;i++){const mm=key[i].match(/(가맹점명|상호명|상호|매장명|점포명|가맹점)[:：]?(.{2,30})/);if(mm&&!/번호/.test(mm[2])){const orig=smartJoin(lines[i]).replace(/^.*?(가맹점명|상호명|상호|매장명|점포명|가맹점)\s*[:：]?\s*/,'').trim();merchant=orig||mm[2].replace(/^[:：]/,'');break;}}
   if(!merchant){const skip=/(사업자|등록번호|번호|전화|TEL|주소|영수증|카드|승인|과세|면세|합계|금액|품목|수량|단가|공급|부가세|세액|일시|일자|대표|POS|포스|고객|매출|신용|현금|거래|감사|환영|어서|www|http)/i;
     for(let i=0;i<Math.min(key.length,8);i++){const k=key[i].replace(/[^가-힣A-Za-z0-9()&·\-]/g,'');if(k.length>=2&&k.length<=30&&!skip.test(k)&&/[가-힣A-Za-z]{2}/.test(k)&&!/\d{4,}/.test(k)){merchant=smartJoin(lines[i]).replace(/[^가-힣A-Za-z0-9()&·\- ]/g,'').trim();break;}}}
   return {date,merchant,biz,supply,vat,total,needsReview:!(date&&merchant&&total)};
