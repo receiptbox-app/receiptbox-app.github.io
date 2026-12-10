@@ -78,7 +78,7 @@ footer{text-align:center;color:#7b8780;font-size:11px;padding:8px 12px 28px}
 <div class="metric"><small>합계금액</small><strong id="sum">0원</strong></div>
 <div class="metric"><small>확인 필요</small><strong id="review">0건</strong></div>
 </div>
-<p class="note">빈 칸이나 주황색 칸은 꼭 확인해 주세요. 사진을 누르면 원본과 인식 원문을 볼 수 있고, 각 칸은 직접 고칠 수 있습니다.</p>
+<p class="note">빈 칸이나 주황색 칸(글자가 흐려 확실하지 않은 칸)은 꼭 확인해 주세요. 금액은 마지막 최종 결제금액(결제·승인·받은 금액) 기준입니다. 사진을 누르면 원본과 인식 원문을 볼 수 있고, 각 칸은 직접 고칠 수 있습니다.</p>
 <div class="tablewrap">
 <table><thead><tr><th>사진</th><th>결제일</th><th>상호명</th><th>사업자번호</th><th>공급가액</th><th>부가세</th><th>합계금액</th><th></th></tr></thead>
 <tbody id="rows"><tr><td colspan="8" class="empty">아직 인식 결과가 없습니다.</td></tr></tbody></table>
@@ -92,46 +92,129 @@ footer{text-align:center;color:#7b8780;font-size:11px;padding:8px 12px 28px}
 <div id="modal"><div class="box"><img id="mimg" alt="영수증 사진"><pre id="mraw"></pre><button class="secondary" id="mclose" style="width:100%">닫기</button></div></div>
 <footer>영수증 정리함 · 기기 내 OCR</footer>
 <script>
-// Receipt text parser (shared with the app)
-function parseReceipt(text){
-  const fixNum=s=>s.replace(/[Oo○]/g,'0').replace(/[lI|]/g,'1').replace(/[Ss](?=\d)/g,'5');
+// 영수증 글자 → 항목 추출
+function parseReceipt(text, lineConf){
+  const fixNum=s=>s.replace(/[Oo○]/g,'0').replace(/[lI|]/g,'1').replace(/ㅣ(?=\s?\d)/g,'1').replace(/[Ss](?=\d)/g,'5').replace(/(\d)\s+([,.])\s*(\d{3})(?!\d)/g,'$1$2$3').replace(/(\d)([,.])\s+(\d{3})(?!\d)/g,'$1$2$3');
   const joinHangul=s=>s.replace(/(?<=[가-힣])\s(?=[가-힣])/g,'');
   const smartJoin=s=>{const t=s.split(' ');const single=t.filter(x=>/^[가-힣]$/.test(x)).length;return single/t.length>0.4?joinHangul(s):s;};
   const lines=text.split(/\r?\n/).map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean);
   const key=lines.map(l=>joinHangul(l).replace(/\s/g,''));
-  const amounts=l=>{const out=[];const s=fixNum(l);for(const m of s.matchAll(/(\d{1,3}(?:[,.]\s?\d{3})+|\d{3,9})(?!\d)/g)){const raw=m[1];if(/^\d{3,9}$/.test(raw)&&raw.length>7)continue;const n=Number(raw.replace(/[,.\s]/g,''));if(n>=100&&n<100000000)out.push(n);}return out;};
-  // values may sit on the label line or the next 1-2 lines (when OCR splits columns)
-  const valueNear=(re,exclude)=>{const res=[];key.forEach((k,i)=>{if(!re.test(k)||(exclude&&exclude.test(k)))return;for(let j=i;j<=Math.min(i+2,lines.length-1);j++){if(j>i&&/[가-힣]{2,}/.test(key[j].replace(/\d.*$/,''))&&!/^\d/.test(key[j]))break;const a=amounts(lines[j].replace(/\d{2,4}[-./]\d{1,2}[-./]\d{1,2}/,'').replace(/\d{3}-\d{2}-\d{5}/,''));if(a.length){res.push(a[a.length-1]);break;}}});return res;};
-  const mode=a=>{const c={};a.forEach(x=>c[x]=(c[x]||0)+1);return a.length?Number(Object.entries(c).sort((x,y)=>y[1]-x[1]||y[0]-x[0])[0][0]):'';};
-  const totals=valueNear(/(합계|총액|총계|결제금액|받을금액|받은금액|청구금액|승인금액|판매금액|합계금액|결제액|카드결제|신용카드|TOTAL)/i,/(공급|부가|면세|과세물품|할인|포인트|거스름|봉사료)/);
-  const supplyC=valueNear(/(공급가|급가액|물품가액|세물품|과세금액|과세가액)/);
-  const vatC=valueNear(/(부가세|부가가치세|세액)/,/(공급)/);
-  let total=mode(totals), supply=supplyC[0]||'', vat=vatC[0]||'';
-  if(supply&&vat&&(!total||Math.abs(supply+vat-total)>2)&&totals.includes(supply+vat))total=supply+vat;
-  if(!total&&supply&&vat)total=supply+vat;
-  if(!total){const all=lines.flatMap(l=>amounts(l.replace(/\d{2,4}[-./]\d{1,2}[-./]\d{1,2}.*$/,''))).filter(n=>n%10===0);if(all.length)total=Math.max(...all);}
-  if(!supply||!vat){const all=[...new Set(lines.flatMap(l=>amounts(l.replace(/\d{2,4}[-./]\d{1,2}[-./]\d{1,2}.*$/,'').replace(/\d{3}-\d{2}-\d{5}/,''))))];
-    outer:for(const c of (total?[total]:[]).concat(all.sort((x,y)=>y-x)))for(const a of all)for(const b of all){if(a>b&&Math.abs(a+b-c)<=1&&Math.abs(b-a*0.1)<=Math.max(2,a*0.002)){supply=a;vat=b;if(!total)total=c;break outer;}}}
+  const strip=l=>l.replace(/\d{2,4}\s*[-./]\s*\d{1,2}\s*[-./]\s*\d{1,2}(\s*\d{1,2}[:;]\d{2}([:;]\d{2})?)?/g,' ').replace(/\d{3}-\d{2}-\d{5}/g,' ').replace(/\d{2,4}-\d{3,4}-\d{4}/g,' ').replace(/\d{4}-\d{4}-[\d*#※]{2,}/g,' ');
+  const amounts=l=>{const out=[];const s=fixNum(strip(l));for(const m of s.matchAll(/(\d{1,3}(?:[,.]\s?\d{3})+|\d{3,9})(?!\d)/g)){const raw=m[1];if(/^\d+$/.test(raw)&&raw.length>7)continue;const n=Number(raw.replace(/[,.\s]/g,''));if(n>=100&&n<100000000)out.push(n);}return out;};
+  // amount on the label line, or the next 1-2 lines when columns split
+  const valuesFor=(re,exclude)=>{const res=[];key.forEach((k,i)=>{if(!re.test(k)||(exclude&&exclude.test(k)))return;for(let j=i;j<=Math.min(i+2,lines.length-1);j++){if(j>i&&/[가-힣]{2,}/.test(key[j].replace(/[\d,.원\s]+$/,''))&&!/^[\d,.]/.test(key[j]))break;const a=amounts(lines[j]);if(a.length){res.push({i,v:a[a.length-1]});break;}}});return res;};
+  // 최종 결제금액 우선(마지막에 나온 것), 없으면 합계
+  const FINAL=/(결제금액|결재금액|승인금액|받은금액|받을금액|반은금액|받든금액|결제액|카드결제|신용카드|신용승인|청구금액|실결제|최종금액|카드금액|결제합계|[결걸겔칠철]\S?[제재체]\S?금\S?액|승\S?인\S?금\S?액)/;
+  const SUM=/(합계금액|합계|총액|총계|총금액|TOTAL|판매합계)/i;
+  const NOTTOTAL=/(공급|부가세|면세|과세물품|물품가액|할인금액|할인액|포인트|거스름|봉사료|잔액|적립)/;
+  const fin=valuesFor(FINAL,NOTTOTAL), sum=valuesFor(SUM,NOTTOTAL);
+  const supplyC=valuesFor(/(공급가|급가액|물품가액|세물품|과세금액|과세가액|판매금액|과세매출)/,/(면세물품)/);
+  const vatC=valuesFor(/(부가세|부가가치세|세액|부가)/,/(공급|물품|가액|과세금액)/);
+  // 최종 결제: 마지막 결제 항목 중 가장 많이 나온 값
+  const pick=arr=>{if(!arr.length)return '';const c={};arr.forEach(x=>c[x.v]=(c[x.v]||0)+1);const mx=Math.max(...Object.values(c));const cand=arr.filter(x=>c[x.v]===mx);return cand[cand.length-1].v;};
+  const cnt=v=>lines.reduce((a,l)=>a+amounts(l).filter(x=>x===v).length,0);
+  const pickF=arr=>{if(!arr.length)return '';let bv='',bs=-1;arr.forEach(x=>{const sc=cnt(x.v);if(sc>=bs){bs=sc;bv=x.v;}});return bv;};
+  let total=pickF(fin)||pickF(sum), supply=supplyC.length?supplyC[supplyC.length-1].v:'', vat=vatC.length?vatC[vatC.length-1].v:'';
+  if(vat&&total&&vat>=total)vat='';
+  if(supply&&total&&supply>total)supply='';
+  if(supply&&vat&&!total)total=supply+vat;
+  if(!total){const all=lines.flatMap(amounts).filter(n=>n%10===0);if(all.length)total=Math.max(...all);}
+  if(!supply||!vat){const all=[...new Set(lines.flatMap(amounts))];
+    outer:for(const c of (total?[total]:[]))for(const a of all)for(const b of all){if(a>b&&Math.abs(a+b-c)<=1&&Math.abs(b-a*0.1)<=Math.max(2,a*0.002)){supply=a;vat=b;break outer;}}}
   if(total&&vat&&!supply&&vat<total)supply=total-vat;
   if(total&&supply&&!vat&&supply<total)vat=total-supply;
-  if(total&&!supply&&!vat&&totals.length){/* leave blank: not printed */}
-  // date
-  let date='';const T=fixNum(text);
-  let m=T.match(/(2\d{3})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/);
-  if(m){let yr=+m[1];if(yr<2015||yr>2040)yr=2000+yr%100;date=`${yr}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;}
-  else if((m=T.match(/(?<!\d)(\d{2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})(?!\d)/))&&+m[2]>=1&&+m[2]<=12&&+m[3]>=1&&+m[3]<=31)date=`20${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
-  if(date){const [y,mo,d]=date.split('-').map(Number);if(mo<1||mo>12||d<1||d>31)date='';}
-  // business number
-  m=T.replace(/\s/g,'').match(/(\d{3})-?(\d{2})-?(\d{5})/);const biz=m?`${m[1]}-${m[2]}-${m[3]}`:'';
-  // merchant
-  let merchant='';
-  for(let i=0;i<key.length;i++){const mm=key[i].match(/(가맹점명|상호명|상호|매장명|점포명|가맹점)[:：]?(.{2,30})/);if(mm&&!/번호/.test(mm[2])){const orig=smartJoin(lines[i]).replace(/^.*?(가맹점명|상호명|상호|매장명|점포명|가맹점)\s*[:：]?\s*/,'').trim();merchant=orig||mm[2].replace(/^[:：]/,'');break;}}
-  if(!merchant){const skip=/(사업자|등록번호|번호|전화|TEL|주소|영수증|카드|승인|과세|면세|합계|금액|품목|수량|단가|공급|부가세|세액|일시|일자|대표|POS|포스|고객|매출|신용|현금|거래|감사|환영|어서|www|http)/i;
-    for(let i=0;i<Math.min(key.length,8);i++){const k=key[i].replace(/[^가-힣A-Za-z0-9()&·\-]/g,'');if(k.length>=2&&k.length<=30&&!skip.test(k)&&/[가-힣A-Za-z]{2}/.test(k)&&!/\d{4,}/.test(k)){merchant=smartJoin(lines[i]).replace(/[^가-힣A-Za-z0-9()&·\- ]/g,'').trim();break;}}}
-  return {date,merchant,biz,supply,vat,total,needsReview:!(date&&merchant&&total)};
+  if(total&&!vat&&/(부가세포함|부가세 포함|VAT포함|vat포함)/i.test(key.join(''))){vat=Math.round(total/11);supply=total-vat;}
+  if(supply&&vat&&total&&Math.abs(supply+vat-total)>2){ // 서로 안 맞으면 부가세 포함가 기준으로 다시 계산
+    if(Math.abs(Math.round(total/11)-vat)<=2)supply=total-vat; else {supply='';vat='';}}
+  // 날짜: 승인일시/결제일시/거래일시 줄 우선
+  let date='';
+  const dateOf=s=>{s=fixNum(s);let m=s.match(/(2\d{3})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/);if(m){let yr=+m[1];if(yr<2015||yr>2040)yr=2000+yr%100;return chk(yr,m[2],m[3]);}
+    m=s.match(/(?<!\d)(\d{2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})(?!\d)/);if(m)return chk(2000+ +m[1],m[2],m[3]);
+    m=s.match(/(?<!\d)(2\d{3})(\d{2})(\d{2})(?!\d)/);if(m)return chk(+m[1],m[2],m[3]);return '';};
+  const chk=(y,mo,d)=>{mo=+mo;d=+d;if(y<2015||y>2040||mo<1||mo>12||d<1||d>31)return '';return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;};
+  for(let i=0;i<lines.length&&!date;i++)if(/(승인일|결제일|거래일|판매일|일시|일자)/.test(key[i]))date=dateOf(lines[i]);
+  for(let i=0;i<lines.length&&!date;i++)date=dateOf(lines[i]);
+  // 사업자번호
+  let biz='';{const m=fixNum(text).replace(/[ \t]/g,'').match(/(?<!\d)(\d{3})-(\d{2})-(\d{5})(?!\d)/)||fixNum(text).replace(/\s/g,'').match(/(?:사업자|등록번호|사업자번호)[^\d]{0,6}(\d{3})-?(\d{2})-?(\d{5})/);if(m)biz=`${m[1]}-${m[2]}-${m[3]}`;}
+  // 상호명
+  const merchant=findMerchant(lines,key,smartJoin,lineConf);
+  return {date,merchant:merchant.name,merchantSure:merchant.sure,biz,supply,vat,total,needsReview:!(date&&merchant.name&&total&&merchant.sure)};
+}
+const BRANDS=[['스타벅스',/(스타벅스|starbucks|스타벅|스티[커키]는?결제|사이렌오더|bpafree)/i],['파리바게뜨',/(파리바게|파리바케|parisbaguette|paris baguette|해피오더)/i],['투썸플레이스',/(투썸|twosome)/i],['이디야커피',/(이디야|ediya)/i],['메가MGC커피',/(메가커피|메가엠지씨|mega ?mgc|megacoffee)/i],['컴포즈커피',/(컴포즈|compose)/i],['빽다방',/(빽다방|paikdabang)/i],['할리스',/(할리스|hollys)/i],['커피빈',/(커피빈|coffeebean)/i],['폴바셋',/(폴바셋|paulbassett)/i],['뚜레쥬르',/(뚜레쥬르|touslesjours)/i],['배스킨라빈스',/(배스킨|baskin)/i],['던킨',/(던킨|dunkin)/i],['맥도날드',/(맥도날드|mcdonald)/i],['롯데리아',/(롯데리아|lotteria)/i],['버거킹',/(버거킹|burgerking)/i],['맘스터치',/(맘스터치)/i],['다이소',/(다이소|daiso)/i],['올리브영',/(올리브영|oliveyoung)/i],['GS25',/(gs25|지에스25)/i],['CU',/(씨유|bgf리테일|cu편의점)/i],['세븐일레븐',/(세븐일레븐|7-?eleven|코리아세븐)/i],['이마트24',/(이마트24|emart24)/i],['이마트',/(이마트|emart)/i],['홈플러스',/(홈플러스|homeplus)/i],['롯데마트',/(롯데마트)/i],['교보문고',/(교보문고)/i],['쿠팡',/(쿠팡|coupang)/i],['카카오T',/(카카오t|카카오모빌리티)/i]];
+function findMerchant(lines,key,smartJoin,lineConf){
+  const clean=s=>smartJoin(s).replace(/[^가-힣A-Za-z0-9()&·\- ]/g,'').replace(/\s+/g,' ').trim();
+  const conf=i=>lineConf&&lineConf[i]!=null?lineConf[i]:80;
+  const all=key.join('\n');
+  let brand='';for(const [n,re] of BRANDS)if(re.test(all.replace(/\s/g,''))){brand=n;break;}
+  // 지점명(…점)
+  const branchOf=()=>{for(let i=0;i<Math.min(lines.length,12);i++){const m=key[i].match(/([가-힣]{2,8}점)(?![가-힣])/);if(m&&!/(가맹점|매장점|백화점$|본점$)/.test(m[1])&&!/(주소|번호|대표)/.test(key[i]))return m[1];}return '';};
+  // 1) 라벨: 상호/가맹점명/점포명/매장명
+  for(let i=0;i<lines.length;i++){const m=key[i].match(/(가맹점명|상호명|상호|매장명|점포명|가게명|업체명|판매처|점\s*포\s*명)[:：;]?(.{2,30})/);
+    if(m&&!/번호|주소/.test(m[2])){let v=clean(lines[i].replace(/^.*?(가맹점명|상호명|상호|매장명|점포명|가게명|업체명|판매처)\s*[:：;]?\s*/,''));v=v.replace(/\s*[\/|].*$/,'');if(v.length>=2)return {name:v,sure:conf(i)>=75};}}
+  // 1-2) 라벨 글자가 깨진 경우: '주소' 줄 바로 위의 '○○ : 이름' 줄
+  for(let i=1;i<Math.min(lines.length,14);i++){if(/^(주소|주\s*소|소재지)/.test(lines[i].replace(/\s/g,'')) ){const m=lines[i-1].match(/^[^:：]{1,8}[:：;]\s*(.{2,30})$/);if(m){const v=clean(m[1]);if(/[가-힣]{2}/.test(v))return {name:v,sure:false};}}}
+  // 2) "상호 / 사업자번호 / 대표" 형식
+  for(let i=0;i<lines.length;i++){if(/\d{3}-\d{2}-\d{5}/.test(lines[i])&&/[\/|]/.test(lines[i])){const v=clean(lines[i].split(/[\/|]/)[0]);if(/[가-힣A-Za-z]{2}/.test(v))return {name:v,sure:conf(i)>=75};}}
+  // 3) 브랜드 + 지점
+  if(brand){const b=branchOf();const v=b&&!b.includes(brand)?brand+' '+b:brand;return {name:v,sure:true};}
+  // 4) 사업자번호 줄 바로 위 줄, 또는 맨 위쪽의 의미 있는 줄
+  const skip=/(사업자|등록번호|번호|전화|TEL|주소|영수증|재발행|재출력|전표|주문|테이블|카드|승인|과세|면세|합계|금액|품목|수량|단가|공급|부가세|세액|일시|일자|대표|POS|포스|고객|매출|신용|현금|거래|감사|환영|어서|www|http|교환|환불|반품|경기|서울|인천|부천시|[시군구]\s|로\d|길\d)/i;
+  const good=i=>{const k=key[i].replace(/[^가-힣A-Za-z0-9()&·\-]/g,'');if(k.length<2||k.length>30||skip.test(key[i])||/\d{4,}/.test(k))return false;const h=(k.match(/[가-힣]/g)||[]).length;return h>=2||/^[A-Za-z][A-Za-z &]{2,}$/.test(k);};
+  const bi=lines.findIndex(l=>/\d{3}-\d{2}-\d{5}/.test(l));
+  if(bi>0&&good(bi-1))return {name:clean(lines[bi-1]),sure:conf(bi-1)>=80};
+  for(let i=0;i<Math.min(lines.length,8);i++)if(good(i))return {name:clean(lines[i]),sure:conf(i)>=85};
+  return {name:'',sure:false};
 }
 
-const MAX_RECORDS=1000, MAX_SIDE=1800;
+// 영수증 영역 자동 자르기 + 기울기 보정 + 확대 + 조명 보정 (브라우저/노드 공용)
+function prepareImage(src,W0,H0,mk,opt){
+  opt=opt||{};const TARGET_W=opt.targetW||1400,MAX_H=opt.maxH||5200;
+  // 1) 작은 미리보기로 영역·기울기 찾기
+  const ss=Math.min(1,700/Math.max(W0,H0)),sw=Math.max(1,Math.round(W0*ss)),sh=Math.max(1,Math.round(H0*ss));
+  const sc=mk(sw,sh),sg=sc.getContext('2d');sg.drawImage(src,0,0,sw,sh);
+  const sd=sg.getImageData(0,0,sw,sh).data,G=new Float32Array(sw*sh),hist=new Array(256).fill(0);
+  for(let i=0,j=0;j<G.length;i+=4,j++){const y=(sd[i]*299+sd[i+1]*587+sd[i+2]*114)/1000;G[j]=y;hist[y|0]++;}
+  // Otsu
+  let sum=0;for(let t=0;t<256;t++)sum+=t*hist[t];let sB=0,wB=0,best=0,th=128;const N=G.length;
+  for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=N-wB;if(!wF)break;sB+=t*hist[t];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF);if(v>best){best=v;th=t;}}
+  // 종이(밝은 부분) 범위: 행/열별 밝은 비율
+  const bright=j=>G[j]>th;
+  const rowF=new Float32Array(sh),colF=new Float32Array(sw);
+  for(let y=0;y<sh;y++)for(let x=0;x<sw;x++)if(bright(y*sw+x)){rowF[y]++;colF[x]++;}
+  const span=(F,n,len)=>{let a=0,b=n-1;const lim=0.25*len;while(a<n&&F[a]<lim)a++;while(b>a&&F[b]<lim)b--;return [a,b];};
+  let [x0,x1]=span(colF,sw,sh),[y0,y1]=span(rowF,sh,sw);
+  const brightFrac=G.reduce((a,v)=>a+(v>th?1:0),0)/N;
+  if(x1-x0<sw*0.15||y1-y0<sh*0.15||brightFrac>0.85){x0=0;y0=0;x1=sw-1;y1=sh-1;}
+  const mx=Math.round((x1-x0)*0.03),my=Math.round((y1-y0)*0.02);
+  x0=Math.max(0,x0-mx);x1=Math.min(sw-1,x1+mx);y0=Math.max(0,y0-my);y1=Math.min(sh-1,y1+my);
+  // 2) 기울기: 영역 안 어두운 점(글자)의 가로 투영이 가장 뾰족한 각도
+  const pts=[];const dth=Math.min(th,(()=>{let s=0,n=0;for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){s+=G[y*sw+x];n++;}return s/n;})()-25);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(G[y*sw+x]<dth)pts.push(x,y);
+  let ang=0;
+  if(pts.length>200){let bestV=-1;const cx=(x0+x1)/2,cy=(y0+y1)/2,H=y1-y0+60;
+    for(let a=-10;a<=10.01;a+=0.5){const r=a*Math.PI/180,c=Math.cos(r),s=Math.sin(r);const bins=new Float32Array(Math.ceil(H*1.6)+2);const off=bins.length/2;
+      for(let k=0;k<pts.length;k+=2){const yy=-(pts[k]-cx)*s+(pts[k+1]-cy)*c;const b=Math.round(yy+off);if(b>=0&&b<bins.length)bins[b]++;}
+      let m=0,v=0,n=bins.length;for(const q of bins)m+=q;m/=n;for(const q of bins)v+=(q-m)*(q-m);if(v>bestV){bestV=v;ang=a;}}}
+  // 3) 원본에서 잘라 기울기 보정 후 확대/축소
+  const rx0=x0/ss,ry0=y0/ss,rw=(x1-x0+1)/ss,rh=(y1-y0+1)/ss;
+  let scale=TARGET_W/rw;if(rh*scale>MAX_H)scale=MAX_H/rh;scale=Math.min(scale,3);
+  const r=-ang*Math.PI/180,cw=Math.round(rw*scale),ch=Math.round(rh*scale);
+  const out=mk(cw,ch),g=out.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cw,ch);
+  g.translate(cw/2,ch/2);g.rotate(r);g.scale(scale,scale);g.drawImage(src,rx0,ry0,rw,rh,-rw/2,-rh/2,rw,rh);g.setTransform(1,0,0,1,0,0);
+  // 4) 흑백 + 그림자·조명 보정
+  const w=cw,h=ch,d=g.getImageData(0,0,w,h),p=d.data,Y=new Float32Array(w*h);
+  for(let i=0,j=0;i<p.length;i+=4,j++)Y[j]=(p[i]*299+p[i+1]*587+p[i+2]*114)/1000;
+  const f=24,bw=Math.ceil(w/f),bh=Math.ceil(h/f);let A=new Float32Array(bw*bh);
+  for(let y=0;y<h;y++){const rr=((y/f)|0)*bw;for(let x=0;x<w;x++){const k=rr+((x/f)|0),v=Y[y*w+x];if(v>A[k])A[k]=v;}}
+  for(let it=0;it<2;it++){const B=new Float32Array(bw*bh);for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){let t=0,m=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy>=0&&yy<bh&&xx>=0&&xx<bw){t+=A[yy*bw+xx];m++;}}B[y*bw+x]=t/m;}A=B;}
+  for(let y=0;y<h;y++){const fy=Math.min(bh-1.001,Math.max(0,y/f-0.5)),yi=fy|0,ty=fy-yi;for(let x=0;x<w;x++){const fx=Math.min(bw-1.001,Math.max(0,x/f-0.5)),xi=fx|0,tx=fx-xi;
+    const b=(A[yi*bw+xi]*(1-tx)+A[yi*bw+xi+1]*tx)*(1-ty)+(A[(yi+1)*bw+xi]*(1-tx)+A[(yi+1)*bw+xi+1]*tx)*ty;
+    let v=Y[y*w+x]/Math.max(30,b)*255;v=(v-60)*1.342;v=v<0?0:v>255?255:v;const i=(y*w+x)*4;p[i]=p[i+1]=p[i+2]=v;}}
+  g.putImageData(d,0,0);
+  return {canvas:out,angle:ang,crop:[rx0|0,ry0|0,rw|0,rh|0],scale:+scale.toFixed(2)};
+}
+
+const MAX_RECORDS=1000;
 const results=[]; const queue=[]; let running=false; let db;
 const $=id=>document.getElementById(id);
 const statusEl=$('status'), rowsEl=$('rows'), bar=$('bar'), readyEl=$('ready');
@@ -167,25 +250,13 @@ async function loadBitmap(file){
 }
 async function prepare(file){
   const bmp=await loadBitmap(file);
-  const w0=bmp.width,h0=bmp.height,s=Math.min(1,MAX_SIDE/Math.max(w0,h0));
-  const w=Math.round(w0*s),h=Math.round(h0*s);
-  const c=document.createElement('canvas');c.width=w;c.height=h;
-  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(bmp,0,0,w,h);
-  // 썸네일
-  const tc=document.createElement('canvas');const ts=Math.min(1,520/Math.max(w,h));tc.width=Math.round(w*ts);tc.height=Math.round(h*ts);
-  tc.getContext('2d').drawImage(c,0,0,tc.width,tc.height);const thumb=tc.toDataURL('image/jpeg',0.7);
-  // 흑백 + 그림자·조명 보정(배경 밝기로 나눠 고르게)
-  const d=g.getImageData(0,0,w,h),p=d.data,Y=new Float32Array(w*h);
-  for(let i=0,j=0;i<p.length;i+=4,j++)Y[j]=(p[i]*299+p[i+1]*587+p[i+2]*114)/1000;
-  const f=24,sw=Math.ceil(w/f),sh=Math.ceil(h/f);let A=new Float32Array(sw*sh);
-  for(let y=0;y<h;y++){const r=((y/f)|0)*sw;for(let x=0;x<w;x++){const k=r+((x/f)|0),v=Y[y*w+x];if(v>A[k])A[k]=v;}}
-  for(let it=0;it<2;it++){const B=new Float32Array(sw*sh);for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){let t=0,m=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy>=0&&yy<sh&&xx>=0&&xx<sw){t+=A[yy*sw+xx];m++;}}B[y*sw+x]=t/m;}A=B;}
-  for(let y=0;y<h;y++){const fy=Math.min(sh-1.001,Math.max(0,y/f-0.5)),y0=fy|0,ty=fy-y0;for(let x=0;x<w;x++){const fx=Math.min(sw-1.001,Math.max(0,x/f-0.5)),x0=fx|0,tx=fx-x0;
-    const b=(A[y0*sw+x0]*(1-tx)+A[y0*sw+x0+1]*tx)*(1-ty)+(A[(y0+1)*sw+x0]*(1-tx)+A[(y0+1)*sw+x0+1]*tx)*ty;
-    let v=Y[y*w+x]/Math.max(30,b)*255;v=(v-60)*1.342;v=v<0?0:v>255?255:v;const i=(y*w+x)*4;p[i]=p[i+1]=p[i+2]=v;}}
-  g.putImageData(d,0,0);
+  const W0=bmp.width,H0=bmp.height;
+  const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
+  const r=prepareImage(bmp,W0,H0,mk);
+  const tc=mk(1,1);const ts=Math.min(1,520/Math.max(W0,H0));tc.width=Math.round(W0*ts);tc.height=Math.round(H0*ts);
+  tc.getContext('2d').drawImage(bmp,0,0,tc.width,tc.height);const thumb=tc.toDataURL('image/jpeg',0.7);
   if(bmp.close)bmp.close();
-  return {canvas:c,thumb};
+  return {canvas:r.canvas,thumb};
 }
 
 /* ---------- 인식 ---------- */
@@ -210,7 +281,8 @@ async function run(){
         try{
           const {canvas,thumb}=await prepare(f);
           const out=await w.recognize(canvas);
-          rec={file:f.name,thumb,raw:out.data.text,...parseReceipt(out.data.text)};
+          const lc=(out.data.lines||[]).map(l=>l.confidence);
+          rec={file:f.name,thumb,raw:out.data.text,...parseReceipt(out.data.text,lc)};
         }catch(err){rec={file:f.name,thumb:'',raw:'인식 실패: '+(err&&err.message||err),date:'',merchant:'',biz:'',supply:'',vat:'',total:'',needsReview:true};}
         results.push(rec);done++;
         bar.style.width=Math.round(done/total*100)+'%';
@@ -230,7 +302,7 @@ async function run(){
 const FIELDS=[['date','결제일'],['merchant','상호명'],['biz','사업자번호'],['supply','공급가액'],['vat','부가세'],['total','합계금액']];
 const isMoney=k=>k==='supply'||k==='vat'||k==='total';
 const fmt=(k,v)=>isMoney(k)&&v!==''&&v!=null?Number(v).toLocaleString('ko-KR'):(v??'');
-const needs=r=>!r.date||!r.merchant||!r.total;
+const needs=r=>!r.date||!r.merchant||!r.total||r.merchantSure===false;
 function render(){
   rowsEl.innerHTML='';
   if(!results.length){rowsEl.innerHTML='<tr><td colspan="8" class="empty">아직 인식 결과가 없습니다.</td></tr>';}
@@ -243,8 +315,8 @@ function render(){
       const td=document.createElement('td');const inp=document.createElement('input');
       inp.value=fmt(k,r[k]);inp.setAttribute('aria-label',label);
       if(isMoney(k))inp.inputMode='numeric';
-      if((k==='date'||k==='merchant'||k==='total')&&!r[k])inp.classList.add('miss');
-      inp.addEventListener('change',()=>{r[k]=isMoney(k)?(Number(inp.value.replace(/[^\d]/g,''))||''):inp.value.trim();r.needsReview=needs(r);render();persistAll();});
+      if(((k==='date'||k==='merchant'||k==='total')&&!r[k])||(k==='merchant'&&r.merchantSure===false))inp.classList.add('miss');
+      inp.addEventListener('change',()=>{r[k]=isMoney(k)?(Number(inp.value.replace(/[^\d]/g,''))||''):inp.value.trim();if(k==='merchant')r.merchantSure=true;r.needsReview=needs(r);render();persistAll();});
       td.appendChild(inp);tr.appendChild(td);
     });
     const tdd=document.createElement('td');const del=document.createElement('button');del.className='warn';del.textContent='삭제';
