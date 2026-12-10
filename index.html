@@ -104,14 +104,16 @@ function parseReceipt(text){
   const valueNear=(re,exclude)=>{const res=[];key.forEach((k,i)=>{if(!re.test(k)||(exclude&&exclude.test(k)))return;for(let j=i;j<=Math.min(i+2,lines.length-1);j++){if(j>i&&/[가-힣]{2,}/.test(key[j].replace(/\d.*$/,''))&&!/^\d/.test(key[j]))break;const a=amounts(lines[j].replace(/\d{2,4}[-./]\d{1,2}[-./]\d{1,2}/,'').replace(/\d{3}-\d{2}-\d{5}/,''));if(a.length){res.push(a[a.length-1]);break;}}});return res;};
   const mode=a=>{const c={};a.forEach(x=>c[x]=(c[x]||0)+1);return a.length?Number(Object.entries(c).sort((x,y)=>y[1]-x[1]||y[0]-x[0])[0][0]):'';};
   const totals=valueNear(/(합계|총액|총계|결제금액|받을금액|받은금액|청구금액|승인금액|판매금액|합계금액|결제액|카드결제|신용카드|TOTAL)/i,/(공급|부가|면세|과세물품|할인|포인트|거스름|봉사료)/);
-  const supplyC=valueNear(/(공급가|급가액|과세물품가액|과세금액|과세가액)/);
+  const supplyC=valueNear(/(공급가|급가액|물품가액|세물품|과세금액|과세가액)/);
   const vatC=valueNear(/(부가세|부가가치세|세액)/,/(공급)/);
   let total=mode(totals), supply=supplyC[0]||'', vat=vatC[0]||'';
   if(supply&&vat&&(!total||Math.abs(supply+vat-total)>2)&&totals.includes(supply+vat))total=supply+vat;
   if(!total&&supply&&vat)total=supply+vat;
+  if(!total){const all=lines.flatMap(l=>amounts(l.replace(/\d{2,4}[-./]\d{1,2}[-./]\d{1,2}.*$/,''))).filter(n=>n%10===0);if(all.length)total=Math.max(...all);}
+  if(!supply||!vat){const all=[...new Set(lines.flatMap(l=>amounts(l.replace(/\d{2,4}[-./]\d{1,2}[-./]\d{1,2}.*$/,'').replace(/\d{3}-\d{2}-\d{5}/,''))))];
+    outer:for(const c of (total?[total]:[]).concat(all.sort((x,y)=>y-x)))for(const a of all)for(const b of all){if(a>b&&Math.abs(a+b-c)<=1&&Math.abs(b-a*0.1)<=Math.max(2,a*0.002)){supply=a;vat=b;if(!total)total=c;break outer;}}}
   if(total&&vat&&!supply&&vat<total)supply=total-vat;
   if(total&&supply&&!vat&&supply<total)vat=total-supply;
-  if(!total){const all=lines.flatMap(l=>amounts(l.replace(/\d{2,4}[-./]\d{1,2}[-./]\d{1,2}.*$/,''))).filter(n=>n%10===0);if(all.length)total=Math.max(...all);}
   if(total&&!supply&&!vat&&totals.length){/* leave blank: not printed */}
   // date
   let date='';const T=fixNum(text);
@@ -172,12 +174,15 @@ async function prepare(file){
   // 썸네일
   const tc=document.createElement('canvas');const ts=Math.min(1,520/Math.max(w,h));tc.width=Math.round(w*ts);tc.height=Math.round(h*ts);
   tc.getContext('2d').drawImage(c,0,0,tc.width,tc.height);const thumb=tc.toDataURL('image/jpeg',0.7);
-  // 흑백 + 명암 보정
-  const d=g.getImageData(0,0,w,h),p=d.data,hist=new Uint32Array(256),n=w*h;
-  for(let i=0;i<p.length;i+=4){const y=(p[i]*299+p[i+1]*587+p[i+2]*114)/1000|0;p[i]=y;hist[y]++;}
-  let lo=0,hi=255,acc=0;for(;lo<255;lo++){acc+=hist[lo];if(acc>n*0.01)break;}acc=0;for(;hi>0;hi--){acc+=hist[hi];if(acc>n*0.01)break;}
-  const k=255/Math.max(1,hi-lo);
-  for(let i=0;i<p.length;i+=4){let v=(p[i]-lo)*k;v=v<0?0:v>255?255:v;p[i]=p[i+1]=p[i+2]=v;}
+  // 흑백 + 그림자·조명 보정(배경 밝기로 나눠 고르게)
+  const d=g.getImageData(0,0,w,h),p=d.data,Y=new Float32Array(w*h);
+  for(let i=0,j=0;i<p.length;i+=4,j++)Y[j]=(p[i]*299+p[i+1]*587+p[i+2]*114)/1000;
+  const f=24,sw=Math.ceil(w/f),sh=Math.ceil(h/f);let A=new Float32Array(sw*sh);
+  for(let y=0;y<h;y++){const r=((y/f)|0)*sw;for(let x=0;x<w;x++){const k=r+((x/f)|0),v=Y[y*w+x];if(v>A[k])A[k]=v;}}
+  for(let it=0;it<2;it++){const B=new Float32Array(sw*sh);for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){let t=0,m=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy>=0&&yy<sh&&xx>=0&&xx<sw){t+=A[yy*sw+xx];m++;}}B[y*sw+x]=t/m;}A=B;}
+  for(let y=0;y<h;y++){const fy=Math.min(sh-1.001,Math.max(0,y/f-0.5)),y0=fy|0,ty=fy-y0;for(let x=0;x<w;x++){const fx=Math.min(sw-1.001,Math.max(0,x/f-0.5)),x0=fx|0,tx=fx-x0;
+    const b=(A[y0*sw+x0]*(1-tx)+A[y0*sw+x0+1]*tx)*(1-ty)+(A[(y0+1)*sw+x0]*(1-tx)+A[(y0+1)*sw+x0+1]*tx)*ty;
+    let v=Y[y*w+x]/Math.max(30,b)*255;v=(v-60)*1.342;v=v<0?0:v>255?255:v;const i=(y*w+x)*4;p[i]=p[i+1]=p[i+2]=v;}}
   g.putImageData(d,0,0);
   if(bmp.close)bmp.close();
   return {canvas:c,thumb};
