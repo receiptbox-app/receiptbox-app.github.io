@@ -134,6 +134,9 @@ function parseReceipt(text, lineConf){
   const chk=(y,mo,d)=>{mo=+mo;d=+d;if(y<2015||y>2040||mo<1||mo>12||d<1||d>31)return '';return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;};
   for(let i=0;i<lines.length&&!date;i++)if(/(승인일|결제일|거래일|판매일|일시|일자)/.test(key[i]))date=dateOf(lines[i]);
   for(let i=0;i<lines.length&&!date;i++)date=dateOf(lines[i]);
+  const glue=l=>l.replace(/(\d)\s+(?=\d)/g,'$1');
+  for(let i=0;i<lines.length&&!date;i++)if(/(승인일|결제일|거래일|판매일|일시|일자)/.test(key[i]))date=dateOf(glue(lines[i]));
+  for(let i=0;i<lines.length&&!date;i++)date=dateOf(glue(lines[i]));
   // 사업자번호
   let biz='';{const m=fixNum(text).replace(/[ \t]/g,'').match(/(?<!\d)(\d{3})-(\d{2})-(\d{5})(?!\d)/)||fixNum(text).replace(/\s/g,'').match(/(?:사업자|등록번호|사업자번호)[^\d]{0,6}(\d{3})-?(\d{2})-?(\d{5})/);if(m)biz=`${m[1]}-${m[2]}-${m[3]}`;}
   // 상호명
